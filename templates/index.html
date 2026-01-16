@@ -1,0 +1,227 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Transcriptor de Reuniones con IA</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/socket.io/4.0.4/socket.io.js"></script>
+</head>
+<body>
+    <div class="container">
+        <header>
+            <h1>🎤 Transcriptor de Reuniones con IA</h1>
+            <p class="subtitle">Transcripción en tiempo real con búsqueda inteligente usando LLAMA</p>
+        </header>
+
+        <div class="controls-panel">
+            <div class="control-group">
+                <button id="startBtn" class="btn btn-primary">
+                    <span class="icon">🎙️</span>
+                    Iniciar Transcripción
+                </button>
+                <button id="stopBtn" class="btn btn-secondary" disabled>
+                    <span class="icon">⏹️</span>
+                    Detener
+                </button>
+                <button id="clearBtn" class="btn btn-warning">
+                    <span class="icon">🗑️</span>
+                    Limpiar
+                </button>
+            </div>
+            
+            <div class="search-control">
+                <label class="checkbox-container">
+                    <input type="checkbox" id="smartSearchToggle">
+                    <span class="checkmark"></span>
+                    <span class="label-text">🔍 Búsqueda Inteligente (LLAMA)</span>
+                </label>
+            </div>
+        </div>
+
+        <div class="status-panel">
+            <div class="status-indicator" id="statusIndicator">
+                <span class="status-dot"></span>
+                <span id="statusText">Listo para comenzar</span>
+            </div>
+        </div>
+
+        <div class="content-panels">
+            <div class="panel transcription-panel">
+                <div class="panel-header">
+                    <h3>📝 Transcripción en Tiempo Real</h3>
+                </div>
+                <div class="panel-content">
+                    <div id="transcriptionOutput" class="output-area">
+                        <p class="placeholder">La transcripción aparecerá aquí cuando inicies la grabación...</p>
+                    </div>
+                </div>
+            </div>
+
+            <div class="panel ai-panel" id="aiPanel" style="display: none;">
+                <div class="panel-header">
+                    <h3>🤖 Respuestas de IA</h3>
+                </div>
+                <div class="panel-content">
+                    <div id="aiResponses" class="output-area">
+                        <p class="placeholder">Las respuestas de la IA aparecerán aquí cuando actives la búsqueda inteligente...</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <div class="info-panel">
+            <h4>ℹ️ Instrucciones</h4>
+            <ul>
+                <li><strong>Iniciar:</strong> Haz clic en "Iniciar Transcripción" para comenzar a capturar audio</li>
+                <li><strong>Búsqueda IA:</strong> Activa el checkbox para que LLAMA responda automáticamente a preguntas</li>
+                <li><strong>Requisitos:</strong> Asegúrate de tener Ollama ejecutándose con LLAMA en localhost:11434</li>
+                <li><strong>Micrófono:</strong> Permite el acceso al micrófono cuando el navegador lo solicite</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        // Inicializar Socket.IO
+        const socket = io();
+        
+        // Elementos del DOM
+        const startBtn = document.getElementById('startBtn');
+        const stopBtn = document.getElementById('stopBtn');
+        const clearBtn = document.getElementById('clearBtn');
+        const smartSearchToggle = document.getElementById('smartSearchToggle');
+        const statusIndicator = document.getElementById('statusIndicator');
+        const statusText = document.getElementById('statusText');
+        const transcriptionOutput = document.getElementById('transcriptionOutput');
+        const aiPanel = document.getElementById('aiPanel');
+        const aiResponses = document.getElementById('aiResponses');
+        
+        let isListening = false;
+        let transcriptionText = '';
+
+        // Event listeners
+        startBtn.addEventListener('click', startTranscription);
+        stopBtn.addEventListener('click', stopTranscription);
+        clearBtn.addEventListener('click', clearTranscription);
+        smartSearchToggle.addEventListener('change', toggleSmartSearch);
+
+        // Socket event listeners
+        socket.on('transcription_update', function(data) {
+            updateTranscription(data.text, data.full_text);
+        });
+
+        socket.on('llm_response', function(data) {
+            addAIResponse(data.question, data.answer);
+        });
+
+        socket.on('status_update', function(data) {
+            updateStatus(data.status, data.message);
+        });
+
+        socket.on('transcription_cleared', function() {
+            transcriptionOutput.innerHTML = '<p class="placeholder">La transcripción aparecerá aquí cuando inicies la grabación...</p>';
+            transcriptionText = '';
+        });
+
+        socket.on('error', function(data) {
+            showError(data.message);
+        });
+
+        function startTranscription() {
+            socket.emit('start_transcription');
+            isListening = true;
+            startBtn.disabled = true;
+            stopBtn.disabled = false;
+            updateStatus('listening', 'Iniciando transcripción...');
+        }
+
+        function stopTranscription() {
+            socket.emit('stop_transcription');
+            isListening = false;
+            startBtn.disabled = false;
+            stopBtn.disabled = true;
+            updateStatus('stopped', 'Transcripción detenida');
+        }
+
+        function clearTranscription() {
+            socket.emit('clear_transcription');
+            aiResponses.innerHTML = '<p class="placeholder">Las respuestas de la IA aparecerán aquí cuando actives la búsqueda inteligente...</p>';
+        }
+
+        function toggleSmartSearch() {
+            const enabled = smartSearchToggle.checked;
+            socket.emit('toggle_search_mode', { enabled: enabled });
+            
+            if (enabled) {
+                aiPanel.style.display = 'block';
+            } else {
+                aiPanel.style.display = 'none';
+            }
+        }
+
+        function updateTranscription(newText, fullText) {
+            transcriptionText = fullText;
+            
+            if (transcriptionOutput.querySelector('.placeholder')) {
+                transcriptionOutput.innerHTML = '';
+            }
+            
+            const textElement = document.createElement('div');
+            textElement.className = 'transcription-line';
+            textElement.innerHTML = `<span class="timestamp">${new Date().toLocaleTimeString()}</span> ${newText}`;
+            
+            transcriptionOutput.appendChild(textElement);
+            transcriptionOutput.scrollTop = transcriptionOutput.scrollHeight;
+        }
+
+        function addAIResponse(question, answer) {
+            if (aiResponses.querySelector('.placeholder')) {
+                aiResponses.innerHTML = '';
+            }
+            
+            const responseElement = document.createElement('div');
+            responseElement.className = 'ai-response';
+            responseElement.innerHTML = `
+                <div class="ai-question">
+                    <strong>❓ Pregunta:</strong> ${question}
+                </div>
+                <div class="ai-answer">
+                    <strong>🤖 Respuesta:</strong> ${answer}
+                </div>
+                <div class="ai-timestamp">${new Date().toLocaleTimeString()}</div>
+            `;
+            
+            aiResponses.appendChild(responseElement);
+            aiResponses.scrollTop = aiResponses.scrollHeight;
+        }
+
+        function updateStatus(status, message) {
+            statusText.textContent = message;
+            statusIndicator.className = `status-indicator ${status}`;
+        }
+
+        function showError(message) {
+            const errorElement = document.createElement('div');
+            errorElement.className = 'error-message';
+            errorElement.innerHTML = `❌ Error: ${message}`;
+            
+            document.querySelector('.container').insertBefore(errorElement, document.querySelector('.content-panels'));
+            
+            setTimeout(() => {
+                errorElement.remove();
+            }, 5000);
+        }
+
+        // Mostrar información de conexión
+        socket.on('connect', function() {
+            console.log('Conectado al servidor');
+            updateStatus('connected', 'Conectado - Listo para transcribir');
+        });
+
+        socket.on('disconnect', function() {
+            console.log('Desconectado del servidor');
+            updateStatus('disconnected', 'Desconectado del servidor');
+        });
+    </script>
+</body>
+</html>
